@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: repointel-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health/live
+    envVars:
+      - key: REPOINTEL_ENV
+        value: prod
+      - key: REPOINTEL_AUTH_DISABLED
+        value: "false"
+      - key: REPOINTEL_EMBEDDED_WORKER
+        value: "true"
+      - key: REPOINTEL_VECTOR_BACKEND
+        value: faiss
+      - key: REPOINTEL_EMBEDDING_PROVIDER
+        value: fastembed
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+
+  - type: worker
+    name: repointel-worker
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerCommand: python -m app.worker
+    envVars:
+      - key: REPOINTEL_ENV
+        value: prod
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false

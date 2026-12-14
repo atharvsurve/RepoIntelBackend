@@ -1,0 +1,66 @@
+[project]
+name = "repointel"
+version = "0.1.0"
+description = "Local-first repository intelligence engine: scanning, parsing, indexing, retrieval, and token-budgeted context assembly."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "faiss-cpu>=1.8,<2.0",
+    "fastapi==0.167.0",
+    "fastembed>=0.4,<1.0",
+    "google-genai>=1.0",
+    "httpx>=0.27,<1.0",
+    "langgraph==1.2.25",
+    "langgraph-checkpoint-sqlite==3.1.3",
+    "networkx>=3.2,<4.0",
+    "numpy>=1.26,<3.0",
+    "pathspec>=0.12,<1.0",
+    "pinecone>=10.3.0",
+    "prometheus-client==0.26.0",
+    "pydantic>=2.7,<3.0",
+    "pydantic-settings>=2.2,<3.0",
+    "pyjwt[crypto]>=2.9,<3.0",
+    "python-multipart==0.0.34",
+    "pyyaml>=6.0,<7.0",
+    "streamlit>=1.68.0",
+    "tiktoken>=0.7,<1.0",
+    "tree-sitter>=0.23,<1.0",
+    "tree-sitter-java>=0.23,<1.0",
+    "tree-sitter-python>=0.23,<1.0",
+    "uvicorn==0.56.0",
+]
+
+[project.optional-dependencies]
+cloud = [
+    "google-genai>=1.0",
+]
+
+[dependency-groups]
+dev = [
+    "mypy==1.19.1",
+    "pytest>=8.0",
+    "ruff>=0.4",
+]
+
+[project.scripts]
+repointel = "app.main:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["fixtures", ".venv", ".repointel"]
+addopts = "-q -p no:faulthandler"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["tests/fixtures"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

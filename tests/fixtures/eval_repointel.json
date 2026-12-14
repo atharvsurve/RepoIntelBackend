@@ -1,0 +1,37 @@
+[
+  {
+    "id": "real-01",
+    "query": "check_sensitive_content private key regex",
+    "expected_files": ["app/repository/safeguards.py"],
+    "expected_symbols": ["check_sensitive_content"],
+    "category": "identifier"
+  },
+  {
+    "id": "real-02",
+    "query": "git ls-files fallback filesystem walk scanner",
+    "expected_files": ["app/repository/scanner.py"],
+    "expected_symbols": ["RepositoryScanner.scan"],
+    "category": "natural_language"
+  },
+  {
+    "id": "real-03",
+    "query": "split_identifier camelCase FTS5 query",
+    "expected_files": ["app/storage/fts.py"],
+    "expected_symbols": ["split_identifier"],
+    "category": "identifier"
+  },
+  {
+    "id": "real-04",
+    "query": "PRAGMA foreign_keys WAL sqlite schema",
+    "expected_files": ["app/storage/sqlite_store.py"],
+    "expected_symbols": ["SQLiteStore.connect"],
+    "category": "natural_language"
+  },
+  {
+    "id": "real-05",
+    "query": "PythonParser Tree-sitter scm query symbols",
+    "expected_files": ["app/parsing/python_parser.py"],
+    "expected_symbols": ["PythonParser.parse"],
+    "category": "identifier"
+  }
+]

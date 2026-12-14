@@ -1,0 +1,43 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	input_guard(input_guard)
+	router(router)
+	base_context(base_context)
+	planner(planner)
+	prefetch(prefetch)
+	retriever(retriever)
+	analyst(analyst)
+	verifier(verifier)
+	output_guard(output_guard)
+	degrade(degrade)
+	finalize(finalize)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> input_guard;
+	analyst -.-> degrade;
+	analyst -.-> output_guard;
+	analyst -.-> verifier;
+	base_context --> planner;
+	degrade --> finalize;
+	input_guard -.-> degrade;
+	input_guard -. &nbsp;continue&nbsp; .-> router;
+	output_guard --> finalize;
+	planner -.-> degrade;
+	planner -. &nbsp;continue&nbsp; .-> prefetch;
+	prefetch --> retriever;
+	retriever -.-> analyst;
+	retriever -.-> degrade;
+	router -. &nbsp;continue&nbsp; .-> base_context;
+	router -.-> degrade;
+	verifier -.-> analyst;
+	verifier -.-> degrade;
+	verifier -.-> output_guard;
+	finalize --> __end__;
+	retriever -.-> retriever;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc

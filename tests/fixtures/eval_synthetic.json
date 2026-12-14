@@ -1,0 +1,107 @@
+[
+  {
+    "id": "syn-01",
+    "query": "Where is booking created?",
+    "expected_files": ["src/booking_service.py"],
+    "expected_symbols": ["BookingService.createBooking"],
+    "category": "natural_language"
+  },
+  {
+    "id": "syn-02",
+    "query": "createBooking",
+    "expected_files": ["src/booking_service.py"],
+    "expected_symbols": ["BookingService.createBooking"],
+    "category": "exact_identifier"
+  },
+  {
+    "id": "syn-03",
+    "query": "cancel_booking refund flow",
+    "expected_files": ["src/booking_service.py"],
+    "expected_symbols": ["BookingService.cancel_booking"],
+    "category": "hybrid"
+  },
+  {
+    "id": "syn-04",
+    "query": "How are refund amounts calculated when cancelling?",
+    "expected_files": ["src/booking_service.py", "docs/booking_flow.md"],
+    "expected_symbols": ["RefundCalculator.calculate_refund_cents"],
+    "category": "natural_language"
+  },
+  {
+    "id": "syn-05",
+    "query": "capture_charge payment gateway",
+    "expected_files": ["src/payment_gateway.py"],
+    "expected_symbols": ["PaymentGateway.capture_charge"],
+    "category": "identifier"
+  },
+  {
+    "id": "syn-06",
+    "query": "issue_refund transaction",
+    "expected_files": ["src/payment_gateway.py"],
+    "expected_symbols": ["PaymentGateway.issue_refund"],
+    "category": "identifier"
+  },
+  {
+    "id": "syn-07",
+    "query": "BookingStatus enum pending confirmed cancelled",
+    "expected_files": ["src/models.py"],
+    "expected_symbols": ["BookingStatus"],
+    "category": "identifier"
+  },
+  {
+    "id": "syn-08",
+    "query": "validate_seat_count max seats",
+    "expected_files": ["src/validators.py"],
+    "expected_symbols": ["validate_seat_count"],
+    "category": "identifier"
+  },
+  {
+    "id": "syn-09",
+    "query": "validate user token prefix",
+    "expected_files": ["src/validators.py"],
+    "expected_symbols": ["validate_user_token"],
+    "category": "natural_language"
+  },
+  {
+    "id": "syn-10",
+    "query": "send_cancellation notification alert",
+    "expected_files": ["src/notifications.py"],
+    "expected_symbols": ["NotificationDispatcher.send_cancellation"],
+    "category": "identifier"
+  },
+  {
+    "id": "syn-11",
+    "query": "cancellation_window_hours configuration",
+    "expected_files": ["config/booking.yaml"],
+    "expected_symbols": [],
+    "category": "config"
+  },
+  {
+    "id": "syn-12",
+    "query": "reservation lifecycle departure refund rules",
+    "expected_files": ["docs/booking_flow.md"],
+    "expected_symbols": [],
+    "category": "docs"
+  },
+  {
+    "id": "syn-13",
+    "query": "test_create_and_cancel_booking",
+    "expected_files": ["tests/test_booking.py"],
+    "expected_symbols": ["test_create_and_cancel_booking"],
+    "category": "test"
+  },
+  {
+    "id": "syn-14",
+    "query": "PaymentError exception raised on negative amount",
+    "expected_files": ["src/payment_gateway.py"],
+    "expected_symbols": ["PaymentError"],
+    "category": "natural_language"
+  },
+  {
+    "id": "syn-15",
+    "query": "is_refundable 24 hours",
+    "expected_files": ["src/booking_service.py"],
+    "expected_symbols": ["RefundCalculator.is_refundable"],
+    "category": "hybrid"
+  }
+]

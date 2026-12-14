@@ -1,0 +1,8 @@
+service:
+  name: booking-engine
+  currency: USD
+  cancellation_window_hours: 24
+  max_seats_per_reservation: 8
+retry:
+  payment_attempts: 3
+  backoff_seconds: 2

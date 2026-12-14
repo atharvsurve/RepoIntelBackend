@@ -1,0 +1,21 @@
+services:
+  repointel-api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      REPOINTEL_ENV: prod
+      REPOINTEL_AUTH_DISABLED: "false"
+      REPOINTEL_STORAGE_ROOT: /app/data
+      REPOINTEL_EMBEDDED_WORKER: "true"
+      REPOINTEL_VECTOR_BACKEND: faiss
+      REPOINTEL_ALLOW_CLOUD: "false"
+      REPOINTEL_OLLAMA_BASE_URL: http://host.docker.internal:11434
+    volumes:
+      - repointel_data:/app/data
+      - repointel_models:/home/repointel/.cache
+    restart: unless-stopped
+
+volumes:
+  repointel_data:
+  repointel_models:
