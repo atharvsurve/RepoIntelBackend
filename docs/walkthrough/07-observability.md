@@ -84,3 +84,12 @@ Notice how indentation shows parent-child nesting (`multiagent_run` → `agent:r
 1. How does `RunTracer` know which `parent_id` to assign to an `llm_call` span?
 2. Where are trace spans persisted on disk, and what prevents secrets from appearing in them?
 3. How do `trace show` and `trace replay` differ?
+
+## 10. Production Observability Extensions
+
+- **Nested Retrieval & Context Spans:** `app/retrieval/engine.py` and `app/context/assembler.py` attach nested `retrieval:*` and `context:*` child spans via `active_span()` (`app/observability/tracer.py`).
+- **Enhanced LLM Telemetry:** `app/agents/evidence.py::run_agent_llm_call` records provider, estimated vs actual tokens, cache hit/miss, finish reason, request ID, and error category without storing raw prompts.
+- **Prometheus Metrics:** `app/observability/prometheus.py::ObservabilityMetrics` exposes bounded-label API, agent, LLM, retrieval, indexing, and infrastructure metrics at admin-only `GET /metrics`.
+- **HTTP Correlation & Error Classification:** `app/api/middleware.py` binds `request_id` into ContextVars (`set_correlation_context`) and `app/observability/errors.py::classify_exception` maps failures to 17 canonical `ErrorCategory` values.
+- **Optional OTLP Export:** `app/observability/otel.py::OtlpSpanExporter` implements `SpanExporter` for OTLP/HTTP export when `REPOINTEL_OTEL_ENABLED=true`, isolating collector failures.
+- **Tests:** `tests/test_observability_prod.py` covers nested retrieval spans, LLM accounting, Prometheus `/metrics`, concurrent correlation isolation, `ErrorCategory`, and OTLP failure isolation.

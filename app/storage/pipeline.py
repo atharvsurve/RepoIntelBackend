@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -188,7 +189,22 @@ def index_repository(
                 total_vectors,
             )
 
+    t0_idx = time.perf_counter()
     stats = store.get_stats()
+    try:
+        from app.observability import get_metrics_registry
+
+        m = get_metrics_registry()
+        m.indexing_files.labels(outcome="discovered").inc(
+            len(scan_result.files) + len(scan_result.skipped)
+        )
+        m.indexing_files.labels(outcome="parsed").inc(len(scan_result.files))
+        m.indexing_files.labels(outcome="skipped").inc(len(scan_result.skipped))
+        m.indexing_symbols.inc(int(stats.get("symbols") or 0))
+        m.indexing_chunks.inc(int(stats.get("chunks") or 0))
+        m.indexing_duration.observe(time.perf_counter() - t0_idx)
+    except Exception:  # noqa: BLE001
+        pass
     return scan_result, stats
 
 

@@ -12,6 +12,7 @@ from starlette.responses import Response
 
 from app.api.errors import ErrorCode, problem_response
 from app.logging_config import get_logger
+from app.observability.logging_json import reset_correlation_context, set_correlation_context
 from app.repository.safeguards import redact_sensitive_text
 
 access_logger = get_logger("api.access")
@@ -43,8 +44,15 @@ def register_middlewares(app: FastAPI, *, max_body_bytes: int) -> None:
             except ValueError:
                 pass
 
+        corr_tokens = set_correlation_context(
+            request_id=req_id,
+            operation=f"{request.method} {request.url.path}",
+        )
         t0 = time.perf_counter()
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        finally:
+            reset_correlation_context(corr_tokens)
         duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
         response.headers["X-Request-ID"] = req_id
@@ -68,6 +76,17 @@ def register_middlewares(app: FastAPI, *, max_body_bytes: int) -> None:
             metrics.http_latency.labels(method=request.method, route=route_template).observe(
                 duration_ms / 1000.0
             )
+            if response.status_code >= 400 and hasattr(metrics, "http_errors"):
+                cat = (
+                    "AUTHENTICATION_FAILURE"
+                    if response.status_code == 401
+                    else "AUTHORIZATION_FAILURE"
+                    if response.status_code == 403
+                    else "INTERNAL_ERROR"
+                    if response.status_code >= 500
+                    else "CLIENT_ERROR"
+                )
+                metrics.http_errors.labels(route=route_template, category=cat).inc()
         log_record = {
             "event": "http_access",
             "request_id": req_id,

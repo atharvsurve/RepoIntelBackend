@@ -35,6 +35,7 @@ from app.infra.runs_db import RunStore
 from app.infra.storage import WorkspaceStorage
 from app.infra.workspaces_db import WorkspaceStore
 from app.logging_config import configure_logging, get_logger
+from app.observability.prometheus import get_metrics_registry
 from app.runtime import AppContext
 from app.services.authorization import AuthorizationService
 from app.services.eval_service import EvalService
@@ -151,7 +152,7 @@ def create_app(
         app.state.job_service = job_svc
         app.state.worker = worker
         app.state.rate_limiter = InMemoryTokenBucketRateLimiter()
-        app.state.metrics = metrics.ApiMetricsRegistry()
+        app.state.metrics = get_metrics_registry()
         app.state.model_ready = False
         app.state.worker_ready = True
 

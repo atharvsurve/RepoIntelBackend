@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Turf Booking Payment</title>
+
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+
+    <style>
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #f4f7f6;
+            font-family: Arial, sans-serif;
+        }
+
+        .card {
+            width: 360px;
+            padding: 30px;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 4px 18px rgba(0, 0, 0, 0.12);
+        }
+
+        h2 {
+            margin-top: 0;
+            color: #1f2937;
+        }
+
+        label {
+            display: block;
+            margin-top: 12px;
+            color: #374151;
+            font-weight: bold;
+        }
+
+        input,
+        button {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 12px;
+            margin-top: 12px;
+            font-size: 16px;
+        }
+
+        input {
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+        }
+
+        button {
+            color: white;
+            background: #2563eb;
+            border: 0;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            background: #94a3b8;
+            cursor: not-allowed;
+        }
+
+        #message {
+            margin-top: 16px;
+            white-space: pre-line;
+            overflow-wrap: anywhere;
+        }
+
+        .error {
+            color: #dc2626;
+        }
+
+        .success {
+            color: #15803d;
+        }
+
+        .info {
+            color: #1d4ed8;
+        }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h2>Pay for Turf Booking</h2>
+
+    <label for="bookingId">Booking ID</label>
+
+    <input
+            id="bookingId"
+            type="number"
+            min="1"
+            placeholder="Enter booking ID"
+    >
+
+    <button id="payButton" type="button">
+        Pay with Razorpay
+    </button>
+
+    <div id="message"></div>
+</div>
+
+<script>
+    const PAYMENT_SERVICE_URL =
+        "http://localhost:9090/api/payments";
+
+    const payButton =
+        document.getElementById("payButton");
+
+    const message =
+        document.getElementById("message");
+
+    payButton.addEventListener("click", startPayment);
+
+    async function startPayment() {
+        const bookingId = Number(
+            document.getElementById("bookingId").value
+        );
+
+        const jwtToken =
+            localStorage.getItem("token");
+
+        if (!jwtToken) {
+            showMessage(
+                "JWT token is missing. Log in and store the token first.",
+                "error"
+            );
+            return;
+        }
+
+        if (!bookingId || bookingId <= 0) {
+            showMessage(
+                "Enter a valid booking ID.",
+                "error"
+            );
+            return;
+        }
+
+        if (typeof Razorpay === "undefined") {
+            showMessage(
+                "Razorpay checkout.js did not load.",
+                "error"
+            );
+            return;
+        }
+
+        try {
+            setButton(true, "Creating order...");
+            showMessage("Calling Payment Service...", "info");
+
+            const createResponse = await fetch(
+                PAYMENT_SERVICE_URL,
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": "Bearer " + jwtToken
+                    },
+                    body: JSON.stringify({
+                        bookingId: bookingId
+                    })
+                }
+            );
+
+            const payment =
+                await readJson(createResponse);
+
+            console.log(
+                "Create payment response:",
+                payment
+            );
+
+            if (!createResponse.ok) {
+                throw new Error(
+                    payment.message ||
+                    payment.error ||
+                    "Payment order creation failed"
+                );
+            }
+
+            if (!payment.razorpayKeyId) {
+                throw new Error(
+                    "Backend did not return razorpayKeyId"
+                );
+            }
+
+            if (!payment.razorpayOrderId) {
+                throw new Error(
+                    "Backend did not return razorpayOrderId"
+                );
+            }
+
+            if (!payment.amountInPaise) {
+                throw new Error(
+                    "Backend did not return amountInPaise"
+                );
+            }
+
+            const options = {
+                key: payment.razorpayKeyId,
+                amount: payment.amountInPaise,
+                currency: payment.currency || "INR",
+                name: "Turf Management",
+                description:
+                    "Payment for booking " + payment.bookingId,
+                order_id: payment.razorpayOrderId,
+
+                handler: async function (result) {
+                    await verifyPayment(result);
+                },
+
+                notes: {
+                    bookingId: String(payment.bookingId),
+                    customerId: String(
+                        payment.customerId || ""
+                    )
+                },
+
+                theme: {
+                    color: "#2563eb"
+                },
+
+                modal: {
+                    confirm_close: true,
+                    ondismiss: function () {
+                        showMessage(
+                            "Checkout closed. Booking remains pending.",
+                            "info"
+                        );
+                        setButton(false, "Pay with Razorpay");
+                    }
+                }
+            };
+
+            const checkout =
+                new Razorpay(options);
+
+            checkout.on(
+                "payment.failed",
+                function (result) {
+                    const text =
+                        result.error?.description ||
+                        "Payment failed";
+
+                    showMessage(text, "error");
+                    setButton(false, "Pay with Razorpay");
+                }
+            );
+
+            showMessage(
+                "Opening Razorpay Checkout...",
+                "info"
+            );
+
+            checkout.open();
+
+        } catch (error) {
+            console.error(error);
+            showMessage(error.message, "error");
+            setButton(false, "Pay with Razorpay");
+        }
+    }
+
+    async function verifyPayment(result) {
+        console.log("verifyPayment() started");
+
+        console.log(
+            "Verification values:",
+            {
+                razorpayOrderId:
+                result.razorpay_order_id,
+                razorpayPaymentId:
+                result.razorpay_payment_id,
+                razorpaySignaturePresent:
+                    Boolean(result.razorpay_signature)
+            }
+        );
+
+        try {
+            setButton(true, "Verifying payment...");
+
+            const jwtToken =
+                localStorage.getItem("token");
+
+            if (!jwtToken) {
+                throw new Error(
+                    "JWT token is missing. Log in again."
+                );
+            }
+
+            const response = await fetch(
+                PAYMENT_SERVICE_URL + "/verify",
+                {
+                    method: "POST",
+
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization":
+                            "Bearer " + jwtToken
+                    },
+
+                    body: JSON.stringify({
+                        razorpayOrderId:
+                        result.razorpay_order_id,
+
+                        razorpayPaymentId:
+                        result.razorpay_payment_id,
+
+                        razorpaySignature:
+                        result.razorpay_signature
+                    })
+                }
+            );
+
+            const verified =
+                await readJson(response);
+
+            console.log(
+                "Verification HTTP status:",
+                response.status
+            );
+
+            console.log(
+                "Verification response:",
+                verified
+            );
+
+            if (!response.ok) {
+                throw new Error(
+                    verified.message ||
+                    verified.error ||
+                    "Verification failed"
+                );
+            }
+
+            showMessage(
+                "Payment successful\nPayment ID: "
+                + result.razorpay_payment_id,
+                "success"
+            );
+
+            setButton(
+                true,
+                "Payment Successful"
+            );
+
+        } catch (error) {
+            console.error(
+                "Verification error:",
+                error
+            );
+
+            showMessage(
+                "Payment completed but verification failed: "
+                + error.message,
+                "error"
+            );
+
+            setButton(
+                false,
+                "Pay with Razorpay"
+            );
+        }
+    }
+
+    async function readJson(response) {
+        const text = await response.text();
+
+        if (!text) {
+            return {};
+        }
+
+        try {
+            return JSON.parse(text);
+        } catch (error) {
+            return {
+                message: text
+            };
+        }
+    }
+
+    function showMessage(text, type) {
+        message.textContent = text;
+        message.className = type;
+    }
+
+    function setButton(disabled, text) {
+        payButton.disabled = disabled;
+        payButton.textContent = text;
+    }
+</script>
+
+</body>
+</html>

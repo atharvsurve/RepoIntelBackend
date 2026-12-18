@@ -10,7 +10,17 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-SpanKind = Literal["run", "agent", "llm_call", "tool_call", "guardrail"]
+SpanKind = Literal[
+    "run",
+    "agent",
+    "llm_call",
+    "tool_call",
+    "guardrail",
+    "retrieval",
+    "context",
+    "indexing",
+    "http",
+]
 SpanStatus = Literal["ok", "error"]
 
 

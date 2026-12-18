@@ -36,6 +36,12 @@ class LLMResponse(BaseModel):
     model: str
     model_version: str = ""
     cost_usd: float = Field(default=0.0, ge=0.0)
+    actual_cost_usd: float | None = None
+    usage_is_estimated: bool = False
+    provider: str = ""
+    request_id: str = ""
+    finish_reason: str = ""
+    ttft_ms: float | None = None
     temperature_effective: float | None = None
     cached: bool = False
     retries: int = Field(default=0, ge=0)

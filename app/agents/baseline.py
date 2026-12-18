@@ -28,18 +28,46 @@ from app.guardrails import (
 )
 from app.llm import LLMBudgetExceeded, LLMClient, LLMError, LLMMessage
 from app.models.context import ContextPackage
-from app.observability import RunMetrics, RunTracer, SQLiteAndJsonlSink, new_id
+from app.observability import (
+    OtlpSpanExporter,
+    RunMetrics,
+    RunTracer,
+    SpanExporter,
+    SQLiteAndJsonlSink,
+    get_metrics_registry,
+    new_id,
+)
 from app.runtime import AppContext
 from app.storage.pipeline import resolve_data_dir, resolve_db_path
 from app.storage.sqlite_store import SQLiteStore
 
 
 def make_run_tracer(repo_root: Path, settings: Settings, run_id: str) -> RunTracer:
-    """Create a RunTracer backed by SQLiteStore and JSONL files."""
-    store = SQLiteStore(resolve_db_path(repo_root, settings))
-    trace_dir = resolve_data_dir(repo_root, settings) / settings.trace_subdir
-    sink = SQLiteAndJsonlSink(store, trace_dir)
-    return RunTracer(run_id=run_id, exporters=[sink])
+    """Create a RunTracer honoring SQLite, JSONL, and optional OTLP settings."""
+    if not settings.observability_enabled:
+        return RunTracer(run_id=run_id, exporters=[], enabled=False)
+
+    exporters: list[SpanExporter] = []
+    if settings.observability_sqlite_enabled or settings.observability_jsonl_enabled:
+        store = SQLiteStore(resolve_db_path(repo_root, settings))
+        trace_dir = resolve_data_dir(repo_root, settings) / settings.trace_subdir
+        exporters.append(
+            SQLiteAndJsonlSink(
+                store,
+                trace_dir,
+                sqlite_enabled=settings.observability_sqlite_enabled,
+                jsonl_enabled=settings.observability_jsonl_enabled,
+            )
+        )
+    if settings.otel_enabled and settings.otel_exporter_otlp_endpoint:
+        exporters.append(
+            OtlpSpanExporter(
+                settings.otel_exporter_otlp_endpoint,
+                service_name=settings.otel_service_name,
+                timeout_seconds=settings.otel_export_timeout,
+            )
+        )
+    return RunTracer(run_id=run_id, exporters=exporters, enabled=True)
 
 
 def degrade_with_context(
@@ -83,6 +111,20 @@ def flush_run_metrics(
     outcome = "not_run"
     if state.verdict is not None:
         outcome = "pass" if state.verdict.passed else "fail"
+    stop_str = (state.stop_reason or StopReason.COMPLETED).value
+    engine_label = "baseline" if state.mode == "baseline" else "langgraph"
+    metrics = get_metrics_registry()
+    metrics.agent_runs.labels(mode=state.mode, engine=engine_label, stop_reason=stop_str).inc()
+    metrics.agent_run_duration.labels(mode=state.mode, engine=engine_label).observe(
+        elapsed_ms / 1000.0
+    )
+    if state.retries > 0:
+        metrics.agent_retries.labels(stage="run").inc(state.retries)
+    if outcome == "fail":
+        metrics.verifier_failures.labels(status=state.verification_status).inc()
+    if stop_str in {"llm_unavailable", "guardrail_blocked", "max_steps", "budget_exceeded"}:
+        metrics.agent_failures.labels(category=stop_str).inc()
+
     tracer.record_run_metrics(
         RunMetrics(
             run_id=state.run_id,
@@ -172,7 +214,8 @@ def run_baseline(
             ),
         ]
         try:
-            max_out = min(2000, max(400, max(0, state.token_budget - state.total_tokens) // 2))
+            remaining_tok = max(0, state.token_budget - state.total_tokens)
+            max_out = min(4000, max(600, int(remaining_tok * 0.65)))
             resp = run_agent_llm_call(
                 state,
                 llm,

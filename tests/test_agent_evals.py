@@ -223,10 +223,13 @@ def test_pr_review_prompts_and_grounding_with_code_blocks(tmp_path: Path) -> Non
 
     for name in ("analyst", "baseline"):
         loaded = load_prompt(name)
-        assert loaded.version == "1.1"
+        assert loaded.version == "1.2"
         assert "Relevant Code" in loaded.text
         assert "fenced code blocks" in loaded.text
         assert "Recommended Improvements" in loaded.text
+        assert "UNIQUE" in loaded.text
+
+    assert load_prompt("planner").version == "1.1"
 
     repo = tmp_path / "repo"
     shutil.copytree(

@@ -18,7 +18,13 @@ from app.infra.repos_db import RepositoryStore
 from app.infra.runs_db import RunRecord, RunStore
 from app.infra.storage import WorkspaceStorage
 from app.llm import LLMClient
-from app.observability import load_run_spans, new_id
+from app.observability import (
+    get_correlation_context,
+    load_run_spans,
+    new_id,
+    reset_correlation_context,
+    set_correlation_context,
+)
 from app.runtime import AppContext
 from app.services.errors import (
     ServiceConflictError,
@@ -126,11 +132,12 @@ class RunService:
             cloud_used=cloud_used,
         )
         self.repo_store.touch_last_used(repository_id)
+        req_id = get_correlation_context().get("request_id") or ""
         job = self.job_store.enqueue(
             job_type="run",
             owner_id=owner_id,
             repository_id=repository_id,
-            payload={"run_id": run_id, "budget_tokens": clamped_budget},
+            payload={"run_id": run_id, "budget_tokens": clamped_budget, "request_id": req_id},
         )
         return run, job
 
@@ -179,6 +186,8 @@ class RunService:
         repo_cfg = self.storage.repo_settings(self.settings, run.repository_id).model_copy(
             update={"max_run_tokens": budget, "allow_cloud": run.cloud_used}
         )
+        req_id = str(job.payload.get("request_id") or "") or None
+        corr_tokens = set_correlation_context(request_id=req_id, operation="run_job")
         tracer = make_run_tracer(wp.source, repo_cfg, run_id)
         tracer.exporters.append(EventSpanExporter(self.event_store))
 
@@ -271,6 +280,8 @@ class RunService:
             )
             self.event_store.append(run_id, "run.failed", {"error": str(exc)[:240]})
             raise
+        finally:
+            reset_correlation_context(corr_tokens)
 
     def handle_resume_job(self, job: JobRecord) -> None:
         """Resume a checkpointed LangGraph run."""

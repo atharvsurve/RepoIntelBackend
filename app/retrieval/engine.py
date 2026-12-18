@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Protocol
 
@@ -13,6 +14,7 @@ from app.embeddings import (
     default_repo_namespace,
 )
 from app.models.retrieval import SearchHit
+from app.observability import active_span, classify_exception, get_metrics_registry
 from app.retrieval.fusion import reciprocal_rank_fusion
 from app.retrieval.reranker import FastEmbedCrossEncoderReranker, Reranker
 from app.retrieval.structural import StructuralRetriever
@@ -87,17 +89,92 @@ class RetrievalEngine:
 
     def search_keyword(self, query: str, limit: int = 20) -> list[SearchHit]:
         """Run standalone SQLite FTS5 keyword search."""
-        return self.store.search_fts(query, limit=limit)
+        metrics = get_metrics_registry()
+        t0 = time.perf_counter()
+        with active_span(
+            "retrieval:keyword_fts5",
+            "retrieval",
+            operation="keyword_fts5",
+            backend="sqlite_fts5",
+            search_method="bm25",
+            top_k=limit,
+        ) as attrs:
+            try:
+                hits = self.store.search_fts(query, limit=limit)
+            except Exception as exc:
+                metrics.retrieval_failures.labels(
+                    stage="keyword", category=classify_exception(exc).value
+                ).inc()
+                raise
+            attrs["candidates_retrieved"] = len(hits)
+            metrics.retrieval_duration.labels(stage="keyword", backend="sqlite_fts5").observe(
+                time.perf_counter() - t0
+            )
+            metrics.retrieval_candidates.labels(stage="keyword").observe(len(hits))
+            if not hits:
+                metrics.retrieval_empty.labels(stage="keyword").inc()
+            return hits
 
     def search_semantic(self, query: str, limit: int = 20) -> list[SearchHit]:
-        """Run standalone FAISS semantic vector search."""
-        if self.vector_store is None:
-            return []
-        return self.vector_store.search(query, limit=limit)
+        """Run standalone FAISS/Pinecone semantic vector search."""
+        backend = resolve_vector_backend(self.settings)
+        metrics = get_metrics_registry()
+        t0 = time.perf_counter()
+        with active_span(
+            "retrieval:vector_search",
+            "retrieval",
+            operation="vector_search",
+            backend=backend,
+            search_method="dense_vector",
+            top_k=limit,
+        ) as attrs:
+            if self.vector_store is None:
+                attrs["candidates_retrieved"] = 0
+                attrs["vector_store_active"] = False
+                return []
+            try:
+                hits = self.vector_store.search(query, limit=limit)
+            except Exception as exc:
+                metrics.retrieval_failures.labels(
+                    stage="semantic", category=classify_exception(exc).value
+                ).inc()
+                raise
+            attrs["candidates_retrieved"] = len(hits)
+            metrics.retrieval_duration.labels(stage="semantic", backend=backend).observe(
+                time.perf_counter() - t0
+            )
+            metrics.retrieval_candidates.labels(stage="semantic").observe(len(hits))
+            if not hits:
+                metrics.retrieval_empty.labels(stage="semantic").inc()
+            return hits
 
     def search_structural(self, query: str, limit: int = 20) -> list[SearchHit]:
         """Run standalone query-identifier and file-path structural search."""
-        return self.structural.search(query, limit=limit)
+        metrics = get_metrics_registry()
+        t0 = time.perf_counter()
+        with active_span(
+            "retrieval:structural",
+            "retrieval",
+            operation="structural_search",
+            backend="sqlite_symbols",
+            search_method="ast_identifier",
+            top_k=limit,
+        ) as attrs:
+            try:
+                hits = self.structural.search(query, limit=limit)
+            except Exception as exc:
+                metrics.retrieval_failures.labels(
+                    stage="structural", category=classify_exception(exc).value
+                ).inc()
+                raise
+            attrs["candidates_retrieved"] = len(hits)
+            metrics.retrieval_duration.labels(
+                stage="structural", backend="sqlite_symbols"
+            ).observe(time.perf_counter() - t0)
+            metrics.retrieval_candidates.labels(stage="structural").observe(len(hits))
+            if not hits:
+                metrics.retrieval_empty.labels(stage="structural").inc()
+            return hits
 
     def search(
         self,
@@ -107,6 +184,17 @@ class RetrievalEngine:
         weights: dict[str, float] | None = None,
     ) -> list[SearchHit]:
         """Run keyword, semantic, and structural search and fuse via RRF (plus optional rerank)."""
+        metrics = get_metrics_registry()
+        with active_span(
+            "retrieval:query_preprocess",
+            "retrieval",
+            operation="query_preprocess",
+            query_char_len=len(query),
+            term_count=len(query.split()),
+            top_k=limit,
+        ):
+            pass
+
         ranked_lists: dict[str, list[SearchHit]] = {
             "keyword": self.search_keyword(query, limit=per_source_limit),
             "structural": self.search_structural(query, limit=per_source_limit),
@@ -119,12 +207,23 @@ class RetrievalEngine:
             if (self.reranker or "test" not in query.lower())
             else limit
         )
-        fused = reciprocal_rank_fusion(
-            ranked_lists=ranked_lists,
-            k=self.settings.rrf_k,
-            weights=weights or {"structural": 1.3, "keyword": 1.25, "semantic": 0.9},
-            limit=pool_limit,
-        )
+        total_candidates = sum(len(v) for v in ranked_lists.values())
+        with active_span(
+            "retrieval:rrf_fusion",
+            "retrieval",
+            operation="rrf_fusion",
+            rrf_k=self.settings.rrf_k,
+            top_k=pool_limit,
+            candidates_retrieved=total_candidates,
+        ) as rrf_attrs:
+            fused = reciprocal_rank_fusion(
+                ranked_lists=ranked_lists,
+                k=self.settings.rrf_k,
+                weights=weights or {"structural": 1.3, "keyword": 1.25, "semantic": 0.9},
+                limit=pool_limit,
+            )
+            rrf_attrs["candidates_retained"] = len(fused)
+            rrf_attrs["candidates_discarded"] = max(0, total_candidates - len(fused))
 
         if "test" not in query.lower() and fused:
             cat_by_path = {
@@ -136,6 +235,22 @@ class RetrievalEngine:
                     hit.score = round(hit.score * 0.65, 6)
             fused.sort(key=lambda hit: (-hit.score, hit.file_path, hit.start_line))
 
-        if self.reranker is not None and fused:
-            return self.reranker.rerank(query, fused, top_n=limit)
-        return fused[:limit]
+        with active_span(
+            "retrieval:rerank",
+            "retrieval",
+            operation="cross_encoder_rerank",
+            reranking_enabled=self.reranker is not None,
+            top_k=limit,
+            candidates_retrieved=len(fused),
+        ) as rr_attrs:
+            if self.reranker is not None and fused:
+                t_rr = time.perf_counter()
+                out = self.reranker.rerank(query, fused, top_n=limit)
+                metrics.rerank_duration.observe(time.perf_counter() - t_rr)
+                rr_attrs["candidates_retained"] = len(out)
+                rr_attrs["candidates_discarded"] = max(0, len(fused) - len(out))
+                return out
+            out = fused[:limit]
+            rr_attrs["candidates_retained"] = len(out)
+            rr_attrs["candidates_discarded"] = max(0, len(fused) - len(out))
+            return out

@@ -119,16 +119,26 @@ def parse_or_repair_structured(
         parsed = response_model.model_validate_json(extract_json_payload(first_resp.text))
         return first_resp.model_copy(update={"parsed": parsed})
     except (ValidationError, ValueError) as first_err:
+        is_eof = "eof" in str(first_err).lower()
+        repair_note = (
+            "Your previous output was truncated before closing the JSON object. "
+            "Return a COMPLETE, slightly more concise valid JSON object matching the schema "
+            "(keep `claims` and `findings` brief so the full JSON fits cleanly)."
+            if is_eof
+            else (
+                "Your previous output was invalid JSON or failed schema validation. "
+                f"Fix it and return ONLY valid JSON.\nError: {first_err}"
+            )
+        )
+        prior_text = (
+            first_resp.text
+            if len(first_resp.text) <= 4000
+            else first_resp.text[:1500] + "\n...[truncated]..."
+        )
         repair_msgs = [
             *prompt_msgs,
-            LLMMessage(role="assistant", content=first_resp.text),
-            LLMMessage(
-                role="user",
-                content=(
-                    "Your previous output was invalid JSON or failed schema validation. "
-                    f"Fix it and return ONLY valid JSON.\nError: {first_err}"
-                ),
-            ),
+            LLMMessage(role="assistant", content=prior_text),
+            LLMMessage(role="user", content=repair_note),
         ]
         second_resp = raw_call(repair_msgs)
         try:

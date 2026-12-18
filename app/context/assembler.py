@@ -15,6 +15,7 @@ from app.graph import (
 from app.models.context import AssembledItem, ContextPackage, ExcludedOrSummarizedItem
 from app.models.parsing import RelationshipType, Symbol, SymbolType
 from app.models.retrieval import SearchHit
+from app.observability import active_span, get_metrics_registry
 from app.retrieval import RetrievalEngine
 from app.runtime import AppContext
 from app.storage.fts import split_identifier
@@ -82,19 +83,35 @@ class ContextAssembler:
         }
 
         engine = RetrievalEngine.from_repo(root, cfg, app_context=self.app_context)
-        fused_hits = engine.search(query, limit=seed_limit)
+        with active_span(
+            "context:assemble",
+            "context",
+            operation="context_assemble",
+            context_token_budget=effective_budget,
+            seed_limit=seed_limit,
+        ):
+            fused_hits = engine.search(query, limit=seed_limit)
 
-        graph = build_dependency_graph(store, persist_resolutions=False)
-        graph_hits = expand_from_seeds(
-            graph,
-            fused_hits[:6],
-            max_hops=cfg.graph_max_hops,
-            max_results=20,
-            min_confidence=cfg.graph_min_confidence,
-            edge_weights=cfg.graph_edge_weights,
-            per_type_caps=cfg.graph_per_type_caps,
-            query_terms=query_terms,
-        )
+            graph = build_dependency_graph(store, persist_resolutions=False)
+            with active_span(
+                "retrieval:graph_expansion",
+                "retrieval",
+                operation="graph_expansion",
+                graph_expansion_depth=cfg.graph_max_hops,
+                min_confidence=cfg.graph_min_confidence,
+                candidates_retrieved=len(fused_hits[:6]),
+            ) as g_attrs:
+                graph_hits = expand_from_seeds(
+                    graph,
+                    fused_hits[:6],
+                    max_hops=cfg.graph_max_hops,
+                    max_results=20,
+                    min_confidence=cfg.graph_min_confidence,
+                    edge_weights=cfg.graph_edge_weights,
+                    per_type_caps=cfg.graph_per_type_caps,
+                    query_terms=query_terms,
+                )
+                g_attrs["candidates_retained"] = len(graph_hits)
 
         # Promote Interface.method -> ConcreteImpl.method via IMPLEMENTS edges
         promoted_impls: list[SearchHit] = []
@@ -158,14 +175,21 @@ class ContextAssembler:
 
         rem_for_map = max(100, effective_budget - agents_tokens - 100)
         map_budget = min(cfg.repo_map_token_budget, rem_for_map)
-        repo_map = generate_repo_map(
-            store,
-            graph,
-            seed_hits=fused_hits,
-            token_budget=map_budget,
-            include_tests=cfg.include_tests_in_rank,
-        )
-        map_tokens = self.counter.count(repo_map)
+        with active_span(
+            "retrieval:repo_map_pagerank",
+            "retrieval",
+            operation="repo_map_pagerank",
+            repo_map_budget=map_budget,
+        ) as map_attrs:
+            repo_map = generate_repo_map(
+                store,
+                graph,
+                seed_hits=fused_hits,
+                token_budget=map_budget,
+                include_tests=cfg.include_tests_in_rank,
+            )
+            map_tokens = self.counter.count(repo_map)
+            map_attrs["estimated_context_tokens"] = map_tokens
 
         overview: dict[str, object] = {
             "repo_name": stats.get("repo_name") or root.name,
@@ -415,6 +439,18 @@ class ContextAssembler:
             "safety_margin": cfg.token_safety_margin,
             "raw_token_budget": budget,
         }
+
+        final_ev_count = len(relevant_symbols) + len(dependency_info) + len(related_tests)
+        with active_span(
+            "context:evidence_pack",
+            "context",
+            operation="evidence_pack",
+            context_token_budget=effective_budget,
+            estimated_context_tokens=used_tokens,
+            final_evidence_count=final_ev_count,
+            excluded_count=len(excluded_or_summarized),
+        ):
+            get_metrics_registry().retrieval_final_evidence.observe(final_ev_count)
 
         return ContextPackage(
             user_query=query,

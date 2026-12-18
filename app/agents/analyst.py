@@ -41,7 +41,7 @@ class AnalystAgent:
         """Draft ``state.draft`` citing evidence IDs, shrinking context to fit run budget."""
         remaining = max(0, state.token_budget - state.total_tokens)
         prompt_overhead = self.counter.count(self.prompt.text) + self.counter.count(state.task) + 80
-        max_out = min(2400, max(350, remaining // 2))
+        max_out = min(4500, max(600, int(remaining * 0.65)))
         headroom = max(200, int((remaining - prompt_overhead - max_out) * 0.85))
         ev_cap = min(self.evidence_token_cap, headroom)
 
@@ -70,14 +70,21 @@ class AnalystAgent:
             subq_section = "\nSub-questions to answer:\n" + "\n".join(lines)
 
         task_kind = state.route.task_type if state.route else state.requested_task_type
+        low_task = state.task.lower()
+        is_concurrency_q = any(
+            kw in low_task
+            for kw in ("same time", "concurren", "race", "double", "lock", "transaction")
+        )
         review_guidance = ""
-        if task_kind == "review":
+        if task_kind == "review" or is_concurrency_q:
             review_guidance = (
-                "\nReview guidance: Inspect all retrieved methods and callers side-by-side for "
-                "concrete defects, normalization/validation mismatches, missing error handlers, "
-                "edge cases, and test gaps. Populate `findings` with structured ReviewFinding "
-                "items citing [Ek] evidence_ids, and list covered sub-questions in "
-                "`answered_sub_questions`."
+                "\nReview guidance: Inspect all retrieved methods, entities, repositories, and "
+                "callers side-by-side for concrete defects, TOCTOU check-then-act race "
+                "conditions (verify whether @Transactional is backed by a DB UNIQUE constraint "
+                "or pessimistic locking), normalization/validation mismatches, missing error "
+                "handlers, edge cases, and test gaps. Populate `findings` with structured "
+                "ReviewFinding items citing [Ek] evidence_ids, and list covered sub-questions "
+                "in `answered_sub_questions`."
             )
 
         user_msg = (

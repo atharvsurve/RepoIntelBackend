@@ -265,6 +265,19 @@ class Settings(BaseSettings):
     object_store_backend: Literal["local", "s3"] = Field(default="local")
     object_store_bucket: str | None = Field(default=None)
 
+    # Observability & OpenTelemetry
+    observability_enabled: bool = Field(default=True)
+    observability_sqlite_enabled: bool = Field(default=True)
+    observability_jsonl_enabled: bool = Field(default=True)
+    prometheus_enabled: bool = Field(default=True)
+    otel_enabled: bool = Field(default=False)
+    otel_exporter_otlp_endpoint: str | None = Field(default=None)
+    otel_service_name: str = Field(default="repointel")
+    otel_export_timeout: float = Field(default=5.0, gt=0.0)
+    observability_log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
+        default="INFO"
+    )
+
 
 def validate_startup_config(settings: Settings) -> None:
     """Fail fast on unsafe production or misconfigured cloud settings."""

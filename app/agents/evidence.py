@@ -19,7 +19,7 @@ from app.agents.prompts import LoadedPrompt
 from app.context.tokens import TokenCounter
 from app.llm import LLMBudgetExceeded, LLMClient, LLMMessage, LLMResponse
 from app.models.context import ContextPackage
-from app.observability import RunTracer
+from app.observability import RunTracer, classify_exception, get_metrics_registry
 from app.tools.models import ToolSnippet
 
 TModel = TypeVar("TModel", bound=BaseModel)
@@ -327,28 +327,51 @@ def run_agent_llm_call(
         )
 
     state.prompt_versions[prompt.name] = prompt.trace_tag
+    provider_label = type(llm).__name__.replace("Client", "").lower() or "unknown"
+    metrics = get_metrics_registry()
     if tracer is not None:
         with tracer.span(
             f"llm:{prompt.name}",
             "llm_call",
+            provider=provider_label,
             model=llm.model_name,
             prompt_name=prompt.name,
             prompt_version=prompt.trace_tag,
             est_input_tokens=est_in,
             max_output_tokens=max_output_tokens,
         ) as attrs:
-            resp = llm.complete(
-                messages,
-                response_model=response_model,
-                temperature=temperature,
-                max_tokens=max_output_tokens,
+            try:
+                resp = llm.complete(
+                    messages,
+                    response_model=response_model,
+                    temperature=temperature,
+                    max_tokens=max_output_tokens,
+                )
+            except Exception as exc:
+                cat = classify_exception(exc).value
+                attrs["error_category"] = cat
+                metrics.llm_errors.labels(provider=provider_label, category=cat).inc()
+                raise
+            eff_provider = resp.provider or provider_label
+            attrs["provider"] = eff_provider
+            attrs["usage_is_estimated"] = resp.usage_is_estimated
+            attrs["actual_input_tokens"] = (
+                None if resp.usage_is_estimated else resp.usage.input_tokens
+            )
+            attrs["actual_output_tokens"] = (
+                None if resp.usage_is_estimated else resp.usage.output_tokens
             )
             attrs["input_tokens"] = resp.usage.input_tokens
             attrs["output_tokens"] = resp.usage.output_tokens
             attrs["total_tokens"] = resp.usage.total_tokens
+            attrs["estimated_cost_usd"] = resp.cost_usd
+            attrs["actual_cost_usd"] = resp.actual_cost_usd
             attrs["cost_usd"] = resp.cost_usd
             attrs["retries"] = resp.retries
             attrs["cached"] = resp.cached
+            attrs["request_id"] = resp.request_id
+            attrs["finish_reason"] = resp.finish_reason
+            attrs["ttft_ms"] = resp.ttft_ms
             attrs["temperature_effective"] = resp.temperature_effective
     else:
         resp = llm.complete(
@@ -357,6 +380,20 @@ def run_agent_llm_call(
             temperature=temperature,
             max_tokens=max_output_tokens,
         )
+
+    eff_provider = resp.provider or provider_label
+    metrics.llm_calls.labels(provider=eff_provider, cached=str(resp.cached).lower()).inc()
+    metrics.llm_duration.labels(provider=eff_provider).observe(resp.latency_ms / 1000.0)
+    metrics.llm_tokens.labels(provider=eff_provider, direction="input").inc(
+        resp.usage.input_tokens
+    )
+    metrics.llm_tokens.labels(provider=eff_provider, direction="output").inc(
+        resp.usage.output_tokens
+    )
+    if resp.retries > 0:
+        metrics.llm_retries.labels(provider=eff_provider).inc(resp.retries)
+    if resp.cost_usd > 0:
+        metrics.llm_estimated_cost.labels(provider=eff_provider).inc(resp.cost_usd)
 
     state.llm_calls += 1
     state.retries += resp.retries
